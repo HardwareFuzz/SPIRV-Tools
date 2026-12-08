@@ -147,12 +147,17 @@ int64_t Constant::GetSignExtendedValue() const {
 
   int64_t value = 0;
   if (const IntConstant* ic = AsIntConstant()) {
-    if (width <= 32) {
-      // Let the C++ compiler do the sign extension.
-      value = int64_t(ic->GetS32BitValue());
-    } else {
-      value = ic->GetS64BitValue();
+    uint64_t raw = (width <= 32) ? uint64_t(ic->GetU32BitValue())
+                                 : ic->GetU64BitValue();
+    if (width < 64) {
+      uint64_t sign_bit = uint64_t(1) << (width - 1);
+      uint64_t mask = (sign_bit << 1) - 1;
+      raw &= mask;
+      if (raw & sign_bit) {
+        raw |= ~mask;
+      }
     }
+    value = static_cast<int64_t>(raw);
   } else {
     assert(AsNullConstant() && "Must be an integer constant.");
   }
