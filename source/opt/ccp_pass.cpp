@@ -269,6 +269,10 @@ SSAPropagator::PropStatus CCPPass::VisitBranch(Instruction* instr,
         const_mgr_->FindDeclaredConstant(select_val_id);
     assert(c && "Expected to find a constant declaration for a known value.");
     // TODO: support 64-bit integer switches.
+    const analysis::Integer* int_type = c->type()->AsInteger();
+    if (!int_type || int_type->width() > 32) {
+      return SSAPropagator::kVarying;
+    }
     uint32_t constant_cond = 0;
     if (const analysis::IntConstant* val = c->AsIntConstant()) {
       constant_cond = val->words()[0];
