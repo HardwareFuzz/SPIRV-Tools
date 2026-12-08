@@ -726,6 +726,10 @@ bool Loop::FindNumberOfIterations(const Instruction* induction,
   int64_t init_value = 0;
   if (!GetInductionInitValue(induction, &init_value)) return false;
 
+  if (step_value == 0) {
+    return false;
+  }
+
   // If iterations is non null then store the value in that.
   int64_t num_itrs = GetIterations(condition->opcode(), condition_value,
                                    init_value, step_value);
@@ -733,6 +737,65 @@ bool Loop::FindNumberOfIterations(const Instruction* induction,
   // If the loop body will not be reached return false.
   if (num_itrs <= 0) {
     return false;
+  }
+
+  // Bail out if the induction update wraps around modulo 2^width during the
+  // computed iterations, since GetIterations() assumes non-wrapping arithmetic.
+  const uint32_t width = type->width();
+  const bool is_unsigned_cond =
+      condition->opcode() == spv::Op::OpULessThan ||
+      condition->opcode() == spv::Op::OpULessThanEqual ||
+      condition->opcode() == spv::Op::OpUGreaterThan ||
+      condition->opcode() == spv::Op::OpUGreaterThanEqual;
+  const uint64_t u_itrs = static_cast<uint64_t>(num_itrs);
+  if (is_unsigned_cond) {
+    const uint64_t max_u = (width == 64)
+                               ? std::numeric_limits<uint64_t>::max()
+                               : ((uint64_t{1} << width) - 1);
+    const uint64_t u_init = static_cast<uint64_t>(init_value);
+    if (init_value < 0 || u_init > max_u) {
+      return false;
+    }
+    if (step_value > 0) {
+      if (static_cast<uint64_t>(step_value) > (max_u - u_init) / u_itrs) {
+        return false;
+      }
+    } else {
+      const uint64_t abs_step =
+          (step_value == std::numeric_limits<int64_t>::min())
+              ? (uint64_t{1} << 63)
+              : static_cast<uint64_t>(-step_value);
+      if (abs_step > u_init / u_itrs) {
+        return false;
+      }
+    }
+  } else {
+    const int64_t max_s = (width == 64)
+                              ? std::numeric_limits<int64_t>::max()
+                              : ((int64_t{1} << (width - 1)) - 1);
+    const int64_t min_s = (width == 64)
+                              ? std::numeric_limits<int64_t>::min()
+                              : -(int64_t{1} << (width - 1));
+    if (init_value < min_s || init_value > max_s) {
+      return false;
+    }
+    if (step_value > 0) {
+      const uint64_t headroom =
+          static_cast<uint64_t>(max_s) - static_cast<uint64_t>(init_value);
+      if (static_cast<uint64_t>(step_value) > headroom / u_itrs) {
+        return false;
+      }
+    } else {
+      const uint64_t headroom =
+          static_cast<uint64_t>(init_value) - static_cast<uint64_t>(min_s);
+      const uint64_t abs_step =
+          (step_value == std::numeric_limits<int64_t>::min())
+              ? (uint64_t{1} << 63)
+              : static_cast<uint64_t>(-step_value);
+      if (abs_step > headroom / u_itrs) {
+        return false;
+      }
+    }
   }
 
   if (iterations_out) {
