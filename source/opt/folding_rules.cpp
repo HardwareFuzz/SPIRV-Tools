@@ -2818,6 +2818,19 @@ std::map<uint32_t, uint32_t> GetInsertedValues(Instruction* inst) {
       if (values_inserted.count(partially_inserted_element_index) == 0)
         return {};
     }
+    if (current_inst->NumInOperands() < inst->NumInOperands()) {
+      bool is_prefix = true;
+      for (uint32_t i = 2; i < current_inst->NumInOperands(); ++i) {
+        if (current_inst->GetSingleWordInOperand(i) !=
+            inst->GetSingleWordInOperand(i)) {
+          is_prefix = false;
+          break;
+        }
+      }
+      if (is_prefix) {
+        break;
+      }
+    }
     if (HaveSameIndexesExceptForLast(inst, current_inst)) {
       values_inserted.insert(
           {current_inst->GetSingleWordInOperand(current_inst->NumInOperands() -
