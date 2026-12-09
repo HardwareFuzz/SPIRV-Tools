@@ -1559,9 +1559,13 @@ bool MergeGenericAddendSub(uint32_t addend, uint32_t sub, Instruction* inst) {
       !sub_inst->IsFloatingPointFoldingAllowed())
     return false;
   if (addend != sub_inst->GetSingleWordInOperand(1)) return false;
+  uint32_t minuend_id = sub_inst->GetSingleWordInOperand(0);
+  Instruction* minuend_inst = def_use_mgr->GetDef(minuend_id);
+  if (!minuend_inst || minuend_inst->type_id() != inst->type_id()) {
+    return false;
+  }
   inst->SetOpcode(spv::Op::OpCopyObject);
-  inst->SetInOperands(
-      {{SPV_OPERAND_TYPE_ID, {sub_inst->GetSingleWordInOperand(0)}}});
+  inst->SetInOperands({{SPV_OPERAND_TYPE_ID, {minuend_id}}});
   context->UpdateDefUse(inst);
   return true;
 }
