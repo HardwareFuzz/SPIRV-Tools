@@ -2747,6 +2747,10 @@ FoldingRule FMixFeedingExtract() {
       return false;
     }
 
+    if (!composite_inst->IsFloatingPointFoldingAllowed()) {
+      return false;
+    }
+
     // Get the |a| for the FMix instruction.
     uint32_t a_id = composite_inst->GetSingleWordInOperand(kFMixAIdInIdx);
     std::unique_ptr<Instruction> a(inst->Clone(context));
