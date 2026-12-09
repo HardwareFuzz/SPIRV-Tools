@@ -42,6 +42,11 @@ bool ValueNumberTable::IsReadOnlyLoad(Instruction* inst) {
   if (!inst->IsLoad()) {
     return false;
   }
+  if (inst->opcode() == spv::Op::OpLoad && inst->NumInOperands() >= 2 &&
+      (inst->GetSingleWordInOperand(1) &
+       uint32_t(spv::MemoryAccessMask::Volatile))) {
+    return false;
+  }
 
   Instruction* address_def = inst->GetBaseAddress();
   if (!address_def) {

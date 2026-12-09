@@ -227,6 +227,11 @@ void Instruction::ReplaceOperands(const OperandList& new_operands) {
 
 bool Instruction::IsReadOnlyLoad() const {
   if (IsLoad()) {
+    if (opcode() == spv::Op::OpLoad && NumInOperands() >= 2 &&
+        (GetSingleWordInOperand(1) &
+         uint32_t(spv::MemoryAccessMask::Volatile))) {
+      return false;
+    }
     Instruction* address_def = GetBaseAddress();
     if (!address_def) {
       return false;
@@ -477,6 +482,39 @@ bool Instruction::IsVulkanUniformBuffer() const {
   return is_block;
 }
 
+namespace {
+bool HasVolatileMember(IRContext* ctx, uint32_t type_id,
+                       std::unordered_set<uint32_t>* visited) {
+  if (!visited->insert(type_id).second) {
+    return false;
+  }
+  Instruction* type_inst = ctx->get_def_use_mgr()->GetDef(type_id);
+  if (!type_inst) {
+    return false;
+  }
+  switch (type_inst->opcode()) {
+    case spv::Op::OpTypeStruct:
+      if (ctx->get_decoration_mgr()->HasDecoration(
+              type_id, uint32_t(spv::Decoration::Volatile))) {
+        return true;
+      }
+      for (uint32_t i = 0; i < type_inst->NumInOperands(); ++i) {
+        if (HasVolatileMember(ctx, type_inst->GetSingleWordInOperand(i),
+                              visited)) {
+          return true;
+        }
+      }
+      return false;
+    case spv::Op::OpTypeArray:
+    case spv::Op::OpTypeRuntimeArray:
+      return HasVolatileMember(ctx, type_inst->GetSingleWordInOperand(0),
+                               visited);
+    default:
+      return false;
+  }
+}
+}  // namespace
+
 bool Instruction::IsReadOnlyPointerShaders() const {
   if (type_id() == 0) {
     return false;
@@ -484,6 +522,14 @@ bool Instruction::IsReadOnlyPointerShaders() const {
 
   Instruction* type_def = context()->get_def_use_mgr()->GetDef(type_id());
   if (type_def->opcode() != spv::Op::OpTypePointer) {
+    return false;
+  }
+
+  std::unordered_set<uint32_t> visited;
+  if (context()->get_decoration_mgr()->HasDecoration(
+          result_id(), uint32_t(spv::Decoration::Volatile)) ||
+      HasVolatileMember(context(), type_def->GetSingleWordInOperand(1),
+                        &visited)) {
     return false;
   }
 
