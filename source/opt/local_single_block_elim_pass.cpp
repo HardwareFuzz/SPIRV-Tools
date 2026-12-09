@@ -18,6 +18,7 @@
 
 #include "source/opt/local_single_block_elim_pass.h"
 
+#include <unordered_set>
 #include <vector>
 
 #include "source/opt/debug_info_manager.h"
@@ -29,8 +30,59 @@ namespace {
 constexpr uint32_t kStoreValIdInIdx = 1;
 }  // namespace
 
+namespace {
+bool HasVolatileMember(IRContext* ctx, uint32_t type_id,
+                       std::unordered_set<uint32_t>* visited) {
+  if (!visited->insert(type_id).second) {
+    return false;
+  }
+  Instruction* type_inst = ctx->get_def_use_mgr()->GetDef(type_id);
+  if (!type_inst) {
+    return false;
+  }
+  switch (type_inst->opcode()) {
+    case spv::Op::OpTypeStruct:
+      if (ctx->get_decoration_mgr()->HasDecoration(
+              type_id, uint32_t(spv::Decoration::Volatile))) {
+        return true;
+      }
+      for (uint32_t i = 0; i < type_inst->NumInOperands(); ++i) {
+        if (HasVolatileMember(ctx, type_inst->GetSingleWordInOperand(i),
+                              visited)) {
+          return true;
+        }
+      }
+      return false;
+    case spv::Op::OpTypeArray:
+    case spv::Op::OpTypeRuntimeArray:
+      return HasVolatileMember(ctx, type_inst->GetSingleWordInOperand(0),
+                               visited);
+    default:
+      return false;
+  }
+}
+
+bool HasVolatilePointee(IRContext* ctx, uint32_t ptr_id) {
+  Instruction* ptr_inst = ctx->get_def_use_mgr()->GetDef(ptr_id);
+  if (!ptr_inst || ptr_inst->type_id() == 0) {
+    return false;
+  }
+  Instruction* ptr_type = ctx->get_def_use_mgr()->GetDef(ptr_inst->type_id());
+  if (!ptr_type || ptr_type->opcode() != spv::Op::OpTypePointer) {
+    return false;
+  }
+  std::unordered_set<uint32_t> visited;
+  return HasVolatileMember(ctx, ptr_type->GetSingleWordInOperand(1), &visited);
+}
+}  // namespace
+
 bool LocalSingleBlockLoadStoreElimPass::HasOnlySupportedRefs(uint32_t ptrId) {
   if (supported_ref_ptrs_.find(ptrId) != supported_ref_ptrs_.end()) return true;
+  if (get_decoration_mgr()->HasDecoration(
+          ptrId, uint32_t(spv::Decoration::Volatile)) ||
+      HasVolatilePointee(context(), ptrId)) {
+    return false;
+  }
   if (get_def_use_mgr()->WhileEachUser(ptrId, [this](Instruction* user) {
         auto dbg_op = user->GetCommonDebugOpcode();
         if (dbg_op == CommonDebugInfoDebugDeclare ||
@@ -44,6 +96,16 @@ bool LocalSingleBlockLoadStoreElimPass::HasOnlySupportedRefs(uint32_t ptrId) {
           }
         } else if (op != spv::Op::OpStore && op != spv::Op::OpLoad &&
                    op != spv::Op::OpName && !IsNonTypeDecorate(op)) {
+          return false;
+        }
+        if (op == spv::Op::OpStore && user->NumInOperands() >= 3 &&
+            (user->GetSingleWordInOperand(2) &
+             uint32_t(spv::MemoryAccessMask::Volatile))) {
+          return false;
+        }
+        if (op == spv::Op::OpLoad && user->NumInOperands() >= 2 &&
+            (user->GetSingleWordInOperand(1) &
+             uint32_t(spv::MemoryAccessMask::Volatile))) {
           return false;
         }
         return true;

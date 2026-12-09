@@ -210,8 +210,94 @@ bool LocalSingleStoreElimPass::RewriteDebugDeclares(Instruction* store_inst,
   return modified;
 }
 
+namespace {
+bool HasVolatileMember(IRContext* ctx, uint32_t type_id,
+                       std::unordered_set<uint32_t>* visited) {
+  if (!visited->insert(type_id).second) {
+    return false;
+  }
+  Instruction* type_inst = ctx->get_def_use_mgr()->GetDef(type_id);
+  if (!type_inst) {
+    return false;
+  }
+  switch (type_inst->opcode()) {
+    case spv::Op::OpTypeStruct:
+      if (ctx->get_decoration_mgr()->HasDecoration(
+              type_id, uint32_t(spv::Decoration::Volatile))) {
+        return true;
+      }
+      for (uint32_t i = 0; i < type_inst->NumInOperands(); ++i) {
+        if (HasVolatileMember(ctx, type_inst->GetSingleWordInOperand(i),
+                              visited)) {
+          return true;
+        }
+      }
+      return false;
+    case spv::Op::OpTypeArray:
+    case spv::Op::OpTypeRuntimeArray:
+      return HasVolatileMember(ctx, type_inst->GetSingleWordInOperand(0),
+                               visited);
+    default:
+      return false;
+  }
+}
+
+bool HasVolatilePointee(IRContext* ctx, uint32_t ptr_id) {
+  Instruction* ptr_inst = ctx->get_def_use_mgr()->GetDef(ptr_id);
+  if (!ptr_inst || ptr_inst->type_id() == 0) {
+    return false;
+  }
+  Instruction* ptr_type = ctx->get_def_use_mgr()->GetDef(ptr_inst->type_id());
+  if (!ptr_type || ptr_type->opcode() != spv::Op::OpTypePointer) {
+    return false;
+  }
+  std::unordered_set<uint32_t> visited;
+  return HasVolatileMember(ctx, ptr_type->GetSingleWordInOperand(1), &visited);
+}
+}  // namespace
+
+namespace {
+bool HasVolatileAccess(IRContext* ctx, Instruction* inst) {
+  if (ctx->get_decoration_mgr()->HasDecoration(
+          inst->result_id(), uint32_t(spv::Decoration::Volatile))) {
+    return true;
+  }
+  return !ctx->get_def_use_mgr()->WhileEachUser(inst, [ctx](Instruction* user) {
+    switch (user->opcode()) {
+      case spv::Op::OpStore:
+        if (user->NumInOperands() >= 3 &&
+            (user->GetSingleWordInOperand(2) &
+             uint32_t(spv::MemoryAccessMask::Volatile))) {
+          return false;
+        }
+        break;
+      case spv::Op::OpLoad:
+        if (user->NumInOperands() >= 2 &&
+            (user->GetSingleWordInOperand(1) &
+             uint32_t(spv::MemoryAccessMask::Volatile))) {
+          return false;
+        }
+        break;
+      case spv::Op::OpAccessChain:
+      case spv::Op::OpInBoundsAccessChain:
+      case spv::Op::OpCopyObject:
+        return !HasVolatileAccess(ctx, user);
+      default:
+        break;
+    }
+    return true;
+  });
+}
+}  // namespace
+
 Instruction* LocalSingleStoreElimPass::FindSingleStoreAndCheckUses(
     Instruction* var_inst, const std::vector<Instruction*>& users) const {
+  if (context()->get_decoration_mgr()->HasDecoration(
+          var_inst->result_id(), uint32_t(spv::Decoration::Volatile)) ||
+      HasVolatilePointee(context(), var_inst->result_id())) {
+    return nullptr;
+  }
+
   // Make sure there is exactly 1 store.
   Instruction* store_inst = nullptr;
 
@@ -223,6 +309,11 @@ Instruction* LocalSingleStoreElimPass::FindSingleStoreAndCheckUses(
   for (Instruction* user : users) {
     switch (user->opcode()) {
       case spv::Op::OpStore:
+        if (user->NumInOperands() >= 3 &&
+            (user->GetSingleWordInOperand(2) &
+             uint32_t(spv::MemoryAccessMask::Volatile))) {
+          return nullptr;
+        }
         // Since we are in the relaxed addressing mode, the use has to be the
         // base address of the store, and not the value being store.  Otherwise,
         // we would have a pointer to a pointer to function scope memory, which
@@ -236,15 +327,25 @@ Instruction* LocalSingleStoreElimPass::FindSingleStoreAndCheckUses(
         break;
       case spv::Op::OpAccessChain:
       case spv::Op::OpInBoundsAccessChain:
-        if (FeedsAStore(user)) {
-          // Has a partial store.  Cannot propagate that.
+        if (FeedsAStore(user) || HasVolatileAccess(context(), user)) {
+          // Has a partial store or derived volatile access.
           return nullptr;
         }
         break;
       case spv::Op::OpLoad:
+        if (user->NumInOperands() >= 2 &&
+            (user->GetSingleWordInOperand(1) &
+             uint32_t(spv::MemoryAccessMask::Volatile))) {
+          return nullptr;
+        }
+        break;
+      case spv::Op::OpCopyObject:
+        if (HasVolatileAccess(context(), user)) {
+          return nullptr;
+        }
+        break;
       case spv::Op::OpImageTexelPointer:
       case spv::Op::OpName:
-      case spv::Op::OpCopyObject:
         break;
       case spv::Op::OpExtInst: {
         auto dbg_op = user->GetCommonDebugOpcode();

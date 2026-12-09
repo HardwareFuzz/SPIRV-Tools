@@ -18,6 +18,7 @@
 
 #include <memory>
 #include <set>
+#include <unordered_set>
 #include <vector>
 
 #include "source/cfa.h"
@@ -243,7 +244,58 @@ void MemPass::DCEInst(Instruction* inst,
 
 MemPass::MemPass() {}
 
+namespace {
+bool HasVolatileMember(IRContext* ctx, uint32_t type_id,
+                       std::unordered_set<uint32_t>* visited) {
+  if (!visited->insert(type_id).second) {
+    return false;
+  }
+  Instruction* type_inst = ctx->get_def_use_mgr()->GetDef(type_id);
+  if (!type_inst) {
+    return false;
+  }
+  switch (type_inst->opcode()) {
+    case spv::Op::OpTypeStruct:
+      if (ctx->get_decoration_mgr()->HasDecoration(
+              type_id, uint32_t(spv::Decoration::Volatile))) {
+        return true;
+      }
+      for (uint32_t i = 0; i < type_inst->NumInOperands(); ++i) {
+        if (HasVolatileMember(ctx, type_inst->GetSingleWordInOperand(i),
+                              visited)) {
+          return true;
+        }
+      }
+      return false;
+    case spv::Op::OpTypeArray:
+    case spv::Op::OpTypeRuntimeArray:
+      return HasVolatileMember(ctx, type_inst->GetSingleWordInOperand(0),
+                               visited);
+    default:
+      return false;
+  }
+}
+
+bool HasVolatilePointee(IRContext* ctx, uint32_t ptr_id) {
+  Instruction* ptr_inst = ctx->get_def_use_mgr()->GetDef(ptr_id);
+  if (!ptr_inst || ptr_inst->type_id() == 0) {
+    return false;
+  }
+  Instruction* ptr_type = ctx->get_def_use_mgr()->GetDef(ptr_inst->type_id());
+  if (!ptr_type || ptr_type->opcode() != spv::Op::OpTypePointer) {
+    return false;
+  }
+  std::unordered_set<uint32_t> visited;
+  return HasVolatileMember(ctx, ptr_type->GetSingleWordInOperand(1), &visited);
+}
+}  // namespace
+
 bool MemPass::HasOnlySupportedRefs(uint32_t varId) {
+  if (get_decoration_mgr()->HasDecoration(
+          varId, uint32_t(spv::Decoration::Volatile)) ||
+      HasVolatilePointee(context(), varId)) {
+    return false;
+  }
   return get_def_use_mgr()->WhileEachUser(varId, [this](Instruction* user) {
     auto dbg_op = user->GetCommonDebugOpcode();
     if (dbg_op == CommonDebugInfoDebugDeclare ||
@@ -253,6 +305,16 @@ bool MemPass::HasOnlySupportedRefs(uint32_t varId) {
     spv::Op op = user->opcode();
     if (op != spv::Op::OpStore && op != spv::Op::OpLoad &&
         op != spv::Op::OpName && !IsNonTypeDecorate(op)) {
+      return false;
+    }
+    if (op == spv::Op::OpStore && user->NumInOperands() >= 3 &&
+        (user->GetSingleWordInOperand(2) &
+         uint32_t(spv::MemoryAccessMask::Volatile))) {
+      return false;
+    }
+    if (op == spv::Op::OpLoad && user->NumInOperands() >= 2 &&
+        (user->GetSingleWordInOperand(1) &
+         uint32_t(spv::MemoryAccessMask::Volatile))) {
       return false;
     }
     return true;
