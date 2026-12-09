@@ -1977,6 +1977,36 @@ const analysis::Constant* FoldNMax(const analysis::Type* result_type,
   return nullptr;
 }
 
+// Returns true if |c| is a floating-point zero (including -0.0 and null
+// float constants) or a vector containing any floating-point zero component.
+bool HasFloatZero(const analysis::Constant* c) {
+  if (const auto* fc = c->AsFloatConstant()) {
+    const uint32_t width = fc->type()->AsFloat()->width();
+    if (width == 16) {
+      return (fc->words()[0] & 0x7fffu) == 0;
+    }
+    if (width != 32 && width != 64) {
+      return true;
+    }
+    return fc->GetValueAsDouble() == 0.0;
+  }
+  if (const auto* nc = c->AsNullConstant()) {
+    const auto* ty = nc->type();
+    if (const auto* vec = ty->AsVector()) {
+      ty = vec->element_type();
+    }
+    return ty->AsFloat() != nullptr;
+  }
+  if (const auto* vc = c->AsVectorConstant()) {
+    for (const auto* comp : vc->GetComponents()) {
+      if (HasFloatZero(comp)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 // Fold an clamp instruction when all three operands are constant.
 const analysis::Constant* FoldClamp1(
     IRContext* context, Instruction* inst,
@@ -1986,6 +2016,11 @@ const analysis::Constant* FoldClamp1(
   assert(inst->GetSingleWordInOperand(0) ==
              context->get_feature_mgr()->GetExtInstImportId_GLSLstd450() &&
          "Expecting a GLSLstd450 extended instruction.");
+
+  if (inst->GetSingleWordInOperand(1) == GLSLstd450FClamp &&
+      !inst->IsFloatingPointFoldingAllowed()) {
+    return nullptr;
+  }
 
   // Make sure all Clamp operands are constants.
   for (uint32_t i = 1; i < 4; i++) {
@@ -2013,10 +2048,22 @@ const analysis::Constant* FoldClamp2(
              context->get_feature_mgr()->GetExtInstImportId_GLSLstd450() &&
          "Expecting a GLSLstd450 extended instruction.");
 
+  if (inst->GetSingleWordInOperand(1) == GLSLstd450FClamp &&
+      !inst->IsFloatingPointFoldingAllowed()) {
+    return nullptr;
+  }
+
   const analysis::Constant* x = constants[1];
   const analysis::Constant* min_val = constants[2];
 
   if (x == nullptr || min_val == nullptr) {
+    return nullptr;
+  }
+
+  if (inst->GetSingleWordInOperand(1) == GLSLstd450FClamp &&
+      HasFloatZero(min_val)) {
+    // Even if |min_val <= max_val|, +0.0 and -0.0 compare equal while
+    // FMin(+0.0, -0.0) may yield -0.0 rather than |min_val|.
     return nullptr;
   }
 
@@ -2040,6 +2087,11 @@ const analysis::Constant* FoldClamp3(
   assert(inst->GetSingleWordInOperand(0) ==
              context->get_feature_mgr()->GetExtInstImportId_GLSLstd450() &&
          "Expecting a GLSLstd450 extended instruction.");
+
+  if (inst->GetSingleWordInOperand(1) == GLSLstd450FClamp &&
+      !inst->IsFloatingPointFoldingAllowed()) {
+    return nullptr;
+  }
 
   const analysis::Constant* x = constants[1];
   const analysis::Constant* max_val = constants[3];
@@ -2069,6 +2121,10 @@ const analysis::Constant* FoldNClamp1(
              context->get_feature_mgr()->GetExtInstImportId_GLSLstd450() &&
          "Expecting a GLSLstd450 extended instruction.");
 
+  if (!inst->IsFloatingPointFoldingAllowed()) {
+    return nullptr;
+  }
+
   // Make sure all Clamp operands are constants.
   for (uint32_t i = 1; i < 4; i++) {
     if (constants[i] == nullptr) {
@@ -2095,10 +2151,20 @@ const analysis::Constant* FoldNClamp2(
              context->get_feature_mgr()->GetExtInstImportId_GLSLstd450() &&
          "Expecting a GLSLstd450 extended instruction.");
 
+  if (!inst->IsFloatingPointFoldingAllowed()) {
+    return nullptr;
+  }
+
   const analysis::Constant* x = constants[1];
   const analysis::Constant* min_val = constants[2];
 
   if (x == nullptr || min_val == nullptr) {
+    return nullptr;
+  }
+
+  if (HasFloatZero(min_val)) {
+    // Even if |min_val <= max_val|, +0.0 and -0.0 compare equal while
+    // NMin(+0.0, -0.0) may yield -0.0 rather than |min_val|.
     return nullptr;
   }
 
@@ -2122,6 +2188,10 @@ const analysis::Constant* FoldNClamp3(
   assert(inst->GetSingleWordInOperand(0) ==
              context->get_feature_mgr()->GetExtInstImportId_GLSLstd450() &&
          "Expecting a GLSLstd450 extended instruction.");
+
+  if (!inst->IsFloatingPointFoldingAllowed()) {
+    return nullptr;
+  }
 
   const analysis::Constant* x = constants[1];
   const analysis::Constant* max_val = constants[3];
