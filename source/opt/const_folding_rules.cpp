@@ -1012,9 +1012,10 @@ ConstantFoldingRule FoldFPTernaryOp(TernaryScalarFoldingRule scalar_rule) {
 // This macro defines a |UnaryScalarFoldingRule| that performs float to
 // integer conversion.
 // TODO(greg-lunarg): Support for 64-bit integer types.
-UnaryScalarFoldingRule FoldFToIOp() {
-  return [](const analysis::Type* result_type, const analysis::Constant* a,
-            analysis::ConstantManager* const_mgr) -> const analysis::Constant* {
+UnaryScalarFoldingRule FoldFToIOp(bool is_signed) {
+  return [is_signed](
+             const analysis::Type* result_type, const analysis::Constant* a,
+             analysis::ConstantManager* const_mgr) -> const analysis::Constant* {
     assert(result_type != nullptr && a != nullptr);
     const analysis::Integer* integer_type = result_type->AsInteger();
     const analysis::Float* float_type = a->type()->AsFloat();
@@ -1023,14 +1024,14 @@ UnaryScalarFoldingRule FoldFToIOp() {
     if (integer_type->width() != 32) return nullptr;
     if (float_type->width() == 32) {
       float fa = a->GetFloat();
-      uint32_t result = integer_type->IsSigned()
+      uint32_t result = is_signed
                             ? static_cast<uint32_t>(static_cast<int32_t>(fa))
                             : static_cast<uint32_t>(fa);
       std::vector<uint32_t> words = {result};
       return const_mgr->GetConstant(result_type, words);
     } else if (float_type->width() == 64) {
       double fa = a->GetDouble();
-      uint32_t result = integer_type->IsSigned()
+      uint32_t result = is_signed
                             ? static_cast<uint32_t>(static_cast<int32_t>(fa))
                             : static_cast<uint32_t>(fa);
       std::vector<uint32_t> words = {result};
@@ -1043,9 +1044,10 @@ UnaryScalarFoldingRule FoldFToIOp() {
 // This function defines a |UnaryScalarFoldingRule| that performs integer to
 // float conversion.
 // TODO(greg-lunarg): Support for 64-bit integer types.
-UnaryScalarFoldingRule FoldIToFOp() {
-  return [](const analysis::Type* result_type, const analysis::Constant* a,
-            analysis::ConstantManager* const_mgr) -> const analysis::Constant* {
+UnaryScalarFoldingRule FoldIToFOp(bool is_signed) {
+  return [is_signed](
+             const analysis::Type* result_type, const analysis::Constant* a,
+             analysis::ConstantManager* const_mgr) -> const analysis::Constant* {
     assert(result_type != nullptr && a != nullptr);
     const analysis::Integer* integer_type = a->type()->AsInteger();
     const analysis::Float* float_type = result_type->AsFloat();
@@ -1054,14 +1056,14 @@ UnaryScalarFoldingRule FoldIToFOp() {
     if (integer_type->width() != 32) return nullptr;
     uint32_t ua = a->GetU32();
     if (float_type->width() == 32) {
-      float result_val = integer_type->IsSigned()
+      float result_val = is_signed
                              ? static_cast<float>(static_cast<int32_t>(ua))
                              : static_cast<float>(ua);
       utils::FloatProxy<float> result(result_val);
       std::vector<uint32_t> words = {result.data()};
       return const_mgr->GetConstant(result_type, words);
     } else if (float_type->width() == 64) {
-      double result_val = integer_type->IsSigned()
+      double result_val = is_signed
                               ? static_cast<double>(static_cast<int32_t>(ua))
                               : static_cast<double>(ua);
       utils::FloatProxy<double> result(result_val);
@@ -1126,8 +1128,12 @@ UnaryScalarFoldingRule FoldQuantizeToF16Scalar() {
   }
 
 // Define the folding rule for conversion between floating point and integer
-ConstantFoldingRule FoldFToI() { return FoldFPUnaryOp(FoldFToIOp()); }
-ConstantFoldingRule FoldIToF() { return FoldFPUnaryOp(FoldIToFOp()); }
+ConstantFoldingRule FoldFToI(bool is_signed) {
+  return FoldFPUnaryOp(FoldFToIOp(is_signed));
+}
+ConstantFoldingRule FoldIToF(bool is_signed) {
+  return FoldFPUnaryOp(FoldIToFOp(is_signed));
+}
 ConstantFoldingRule FoldQuantizeToF16() {
   return FoldFPUnaryOp(FoldQuantizeToF16Scalar());
 }
@@ -2333,10 +2339,10 @@ void ConstantFoldingRules::AddFoldingRules() {
   rules_[spv::Op::OpCompositeExtract].push_back(FoldExtractWithConstants());
   rules_[spv::Op::OpCompositeInsert].push_back(FoldInsertWithConstants());
 
-  rules_[spv::Op::OpConvertFToS].push_back(FoldFToI());
-  rules_[spv::Op::OpConvertFToU].push_back(FoldFToI());
-  rules_[spv::Op::OpConvertSToF].push_back(FoldIToF());
-  rules_[spv::Op::OpConvertUToF].push_back(FoldIToF());
+  rules_[spv::Op::OpConvertFToS].push_back(FoldFToI(true));
+  rules_[spv::Op::OpConvertFToU].push_back(FoldFToI(false));
+  rules_[spv::Op::OpConvertSToF].push_back(FoldIToF(true));
+  rules_[spv::Op::OpConvertUToF].push_back(FoldIToF(false));
   rules_[spv::Op::OpSConvert].push_back(FoldUnaryOp(FoldScalarSConvert));
   rules_[spv::Op::OpUConvert].push_back(FoldUnaryOp(FoldScalarUConvert));
 
