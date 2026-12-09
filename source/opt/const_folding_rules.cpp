@@ -1807,6 +1807,7 @@ static bool NegZeroAwareLessThan(FloatType a, FloatType b) {
   return a < b;
 }
 
+template <bool is_signed>
 const analysis::Constant* FoldMin(const analysis::Type* result_type,
                                   const analysis::Constant* a,
                                   const analysis::Constant* b,
@@ -1820,13 +1821,9 @@ const analysis::Constant* FoldMin(const analysis::Type* result_type,
           (b->AsIntConstant() != nullptr || b->AsNullConstant() != nullptr) &&
           "Must be an integer or null constant.");
 
-      if (int_type->IsSigned()) {
-        int32_t va = (a->AsIntConstant() != nullptr)
-                         ? a->AsIntConstant()->GetS32BitValue()
-                         : 0;
-        int32_t vb = (b->AsIntConstant() != nullptr)
-                         ? b->AsIntConstant()->GetS32BitValue()
-                         : 0;
+      if (is_signed) {
+        int64_t va = a->GetSignExtendedValue();
+        int64_t vb = b->GetSignExtendedValue();
         return (va < vb ? a : b);
       } else {
         uint32_t va = (a->AsIntConstant() != nullptr)
@@ -1838,7 +1835,7 @@ const analysis::Constant* FoldMin(const analysis::Type* result_type,
         return (va < vb ? a : b);
       }
     } else if (int_type->width() == 64) {
-      if (int_type->IsSigned()) {
+      if (is_signed) {
         int64_t va = a->GetS64();
         int64_t vb = b->GetS64();
         return (va < vb ? a : b);
@@ -1862,6 +1859,7 @@ const analysis::Constant* FoldMin(const analysis::Type* result_type,
   return nullptr;
 }
 
+template <bool is_signed>
 const analysis::Constant* FoldMax(const analysis::Type* result_type,
                                   const analysis::Constant* a,
                                   const analysis::Constant* b,
@@ -1875,13 +1873,9 @@ const analysis::Constant* FoldMax(const analysis::Type* result_type,
           (b->AsIntConstant() != nullptr || b->AsNullConstant() != nullptr) &&
           "Must be an integer or null constant.");
 
-      if (int_type->IsSigned()) {
-        int32_t va = (a->AsIntConstant() != nullptr)
-                         ? a->AsIntConstant()->GetS32BitValue()
-                         : 0;
-        int32_t vb = (b->AsIntConstant() != nullptr)
-                         ? b->AsIntConstant()->GetS32BitValue()
-                         : 0;
+      if (is_signed) {
+        int64_t va = a->GetSignExtendedValue();
+        int64_t vb = b->GetSignExtendedValue();
         return (va > vb ? a : b);
       } else {
         uint32_t va = (a->AsIntConstant() != nullptr)
@@ -1893,7 +1887,7 @@ const analysis::Constant* FoldMax(const analysis::Type* result_type,
         return (va > vb ? a : b);
       }
     } else if (int_type->width() == 64) {
-      if (int_type->IsSigned()) {
+      if (is_signed) {
         int64_t va = a->GetS64();
         int64_t vb = b->GetS64();
         return (va > vb ? a : b);
@@ -1994,13 +1988,16 @@ const analysis::Constant* FoldClamp1(
     }
   }
 
+  const bool is_signed =
+      inst->GetSingleWordInOperand(1) == GLSLstd450SClamp;
   const analysis::Constant* temp = FoldFPBinaryOp(
-      FoldMax, inst->type_id(), {constants[1], constants[2]}, context);
+      is_signed ? FoldMax<true> : FoldMax<false>, inst->type_id(),
+      {constants[1], constants[2]}, context);
   if (temp == nullptr) {
     return nullptr;
   }
-  return FoldFPBinaryOp(FoldMin, inst->type_id(), {temp, constants[3]},
-                        context);
+  return FoldFPBinaryOp(is_signed ? FoldMin<true> : FoldMin<false>,
+                        inst->type_id(), {temp, constants[3]}, context);
 }
 
 // Fold a clamp instruction when |x <= min_val|.
@@ -2020,8 +2017,11 @@ const analysis::Constant* FoldClamp2(
     return nullptr;
   }
 
-  const analysis::Constant* temp =
-      FoldFPBinaryOp(FoldMax, inst->type_id(), {x, min_val}, context);
+  const bool is_signed =
+      inst->GetSingleWordInOperand(1) == GLSLstd450SClamp;
+  const analysis::Constant* temp = FoldFPBinaryOp(
+      is_signed ? FoldMax<true> : FoldMax<false>, inst->type_id(), {x, min_val},
+      context);
   if (temp == min_val) {
     // We can assume that |min_val| is less than |max_val|.  Therefore, if the
     // result of the max operation is |min_val|, we know the result of the min
@@ -2048,8 +2048,11 @@ const analysis::Constant* FoldClamp3(
     return nullptr;
   }
 
-  const analysis::Constant* temp =
-      FoldFPBinaryOp(FoldMin, inst->type_id(), {x, max_val}, context);
+  const bool is_signed =
+      inst->GetSingleWordInOperand(1) == GLSLstd450SClamp;
+  const analysis::Constant* temp = FoldFPBinaryOp(
+      is_signed ? FoldMin<true> : FoldMin<false>, inst->type_id(), {x, max_val},
+      context);
   if (temp == max_val) {
     // We can assume that |min_val| is less than |max_val|.  Therefore, if the
     // result of the max operation is |min_val|, we know the result of the min
@@ -2463,19 +2466,19 @@ void ConstantFoldingRules::AddFoldingRules() {
   if (ext_inst_glslstd450_id != 0) {
     ext_rules_[{ext_inst_glslstd450_id, GLSLstd450FMix}].push_back(FoldFMix());
     ext_rules_[{ext_inst_glslstd450_id, GLSLstd450SMin}].push_back(
-        FoldFPBinaryOp(FoldMin));
+        FoldFPBinaryOp(FoldMin<true>));
     ext_rules_[{ext_inst_glslstd450_id, GLSLstd450UMin}].push_back(
-        FoldFPBinaryOp(FoldMin));
+        FoldFPBinaryOp(FoldMin<false>));
     ext_rules_[{ext_inst_glslstd450_id, GLSLstd450FMin}].push_back(
-        FoldFPBinaryOp(FoldMin));
+        FoldFPBinaryOp(FoldMin<false>));
     ext_rules_[{ext_inst_glslstd450_id, GLSLstd450NMin}].push_back(
         FoldFPBinaryOp(FoldNMin));
     ext_rules_[{ext_inst_glslstd450_id, GLSLstd450SMax}].push_back(
-        FoldFPBinaryOp(FoldMax));
+        FoldFPBinaryOp(FoldMax<true>));
     ext_rules_[{ext_inst_glslstd450_id, GLSLstd450UMax}].push_back(
-        FoldFPBinaryOp(FoldMax));
+        FoldFPBinaryOp(FoldMax<false>));
     ext_rules_[{ext_inst_glslstd450_id, GLSLstd450FMax}].push_back(
-        FoldFPBinaryOp(FoldMax));
+        FoldFPBinaryOp(FoldMax<false>));
     ext_rules_[{ext_inst_glslstd450_id, GLSLstd450NMax}].push_back(
         FoldFPBinaryOp(FoldNMax));
     ext_rules_[{ext_inst_glslstd450_id, GLSLstd450UClamp}].push_back(
