@@ -4359,7 +4359,7 @@ FoldingRule StoringUndef() {
     analysis::DefUseManager* def_use_mgr = context->get_def_use_mgr();
 
     // If this is a volatile store, the store cannot be removed.
-    if (inst->NumInOperands() == 3) {
+    if (inst->NumInOperands() >= 3) {
       if (inst->GetSingleWordInOperand(2) &
           uint32_t(spv::MemoryAccessMask::Volatile)) {
         return false;
