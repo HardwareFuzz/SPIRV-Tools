@@ -495,6 +495,29 @@ FoldingRule MergeNegateMulDivArithmetic() {
 
     bool zero_is_variable = op_constants[0] == nullptr;
     const analysis::Constant* c = ConstInput(op_constants);
+    if (opcode == spv::Op::OpSDiv) {
+      auto is_unsafe_sdiv_const = [&](const analysis::Constant* val) -> bool {
+        if (const analysis::IntConstant* ic = val->AsIntConstant()) {
+          if (width == 32) {
+            int32_t v = static_cast<int32_t>(ic->GetU32BitValue());
+            return v == std::numeric_limits<int32_t>::min() ||
+                   (zero_is_variable && v == 1);
+          } else if (width == 64) {
+            int64_t v = static_cast<int64_t>(ic->GetU64BitValue());
+            return v == std::numeric_limits<int64_t>::min() ||
+                   (zero_is_variable && v == 1);
+          }
+        }
+        return false;
+      };
+      if (const analysis::VectorConstant* vc = c->AsVectorConstant()) {
+        for (const analysis::Constant* comp : vc->GetComponents()) {
+          if (is_unsafe_sdiv_const(comp)) return false;
+        }
+      } else if (is_unsafe_sdiv_const(c)) {
+        return false;
+      }
+    }
     uint32_t neg_id = NegateConstant(const_mgr, c);
     uint32_t non_const_id = zero_is_variable
                                 ? op_inst->GetSingleWordInOperand(0u)
