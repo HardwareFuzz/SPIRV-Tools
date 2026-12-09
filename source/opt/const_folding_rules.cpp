@@ -1177,12 +1177,27 @@ const analysis::Constant* FoldFPScalarDivideByZero(
     return GetNan(result_type, const_mgr);
   }
 
+  const analysis::FloatConstant* numerator_float = numerator->AsFloatConstant();
+  if (numerator_float == nullptr) {
+    return nullptr;
+  }
+
+  const uint32_t width = numerator_float->type()->AsFloat()->width();
+  if (width != 32 && width != 64) {
+    return nullptr;
+  }
+
+  double numerator_val = numerator_float->GetValueAsDouble();
+  if (numerator_val == 0.0 || std::isnan(numerator_val)) {
+    return GetNan(result_type, const_mgr);
+  }
+
   const analysis::Constant* result = GetInf(result_type, const_mgr);
   if (result == nullptr) {
     return nullptr;
   }
 
-  if (numerator->AsFloatConstant()->GetValueAsDouble() < 0.0) {
+  if (numerator_val < 0.0) {
     result = NegateFPConst(result_type, result, const_mgr);
   }
   return result;
