@@ -710,11 +710,22 @@ bool Loop::FindNumberOfIterations(const Instruction* induction,
 
   const analysis::Integer* step_type =
       step_constant->AsIntConstant()->type()->AsInteger();
+  if (!step_type || step_type->width() > 64) {
+    return false;
+  }
 
   if (step_type->IsSigned()) {
-    step_value = step_constant->AsIntConstant()->GetS32BitValue();
+    step_value = step_constant->GetSignExtendedValue();
   } else {
-    step_value = step_constant->AsIntConstant()->GetU32BitValue();
+    uint64_t u_step = step_constant->GetZeroExtendedValue();
+    if (u_step > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+      return false;
+    }
+    step_value = static_cast<int64_t>(u_step);
+  }
+
+  if (step_value == std::numeric_limits<int64_t>::min()) {
+    return false;
   }
 
   // If this is a subtraction step we should negate the step value.
