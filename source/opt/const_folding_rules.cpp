@@ -1090,8 +1090,14 @@ UnaryScalarFoldingRule FoldQuantizeToF16Scalar() {
     utils::HexFloat<utils::FloatProxy<utils::Float16>> quantized(0);
     utils::HexFloat<utils::FloatProxy<float>> result(0.0f);
     orignal.castTo(quantized, utils::round_direction::kToZero);
-    quantized.castTo(result, utils::round_direction::kToZero);
-    std::vector<uint32_t> words = {result.getBits()};
+    std::vector<uint32_t> words;
+    if ((quantized.getBits() & 0x7c00u) == 0) {
+      // Flush IEEE-754 binary16 subnormals to zero while preserving the sign.
+      words = {static_cast<uint32_t>(quantized.getBits() & 0x8000u) << 16};
+    } else {
+      quantized.castTo(result, utils::round_direction::kToZero);
+      words = {result.getBits()};
+    }
     return const_mgr->GetConstant(result_type, words);
   };
 }
