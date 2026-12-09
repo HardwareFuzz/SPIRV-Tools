@@ -871,7 +871,8 @@ FoldingRule MergeMulDivArithmetic() {
     for (uint32_t i = 0; i < 2; i++) {
       uint32_t op_id = inst->GetSingleWordInOperand(i);
       Instruction* op_inst = def_use_mgr->GetDef(op_id);
-      if (op_inst->opcode() == spv::Op::OpFDiv) {
+      if (op_inst->opcode() == spv::Op::OpFDiv &&
+          op_inst->IsFloatingPointFoldingAllowed()) {
         if (op_inst->GetSingleWordInOperand(1) ==
             inst->GetSingleWordInOperand(1 - i)) {
           inst->SetOpcode(spv::Op::OpCopyObject);
@@ -1112,7 +1113,8 @@ FoldingRule MergeDivMulArithmetic() {
     uint32_t op_id = inst->GetSingleWordInOperand(0);
     Instruction* op_inst = def_use_mgr->GetDef(op_id);
 
-    if (op_inst->opcode() == spv::Op::OpFMul) {
+    if (op_inst->opcode() == spv::Op::OpFMul &&
+        op_inst->IsFloatingPointFoldingAllowed()) {
       for (uint32_t i = 0; i < 2; i++) {
         if (op_inst->GetSingleWordInOperand(i) ==
             inst->GetSingleWordInOperand(1)) {
